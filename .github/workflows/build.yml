@@ -9,7 +9,7 @@ jobs:
         run: |
           if ! xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 \
             -dynamiclib -fobjc-arc -O2 \
-            -framework Foundation -framework UIKit -framework QuartzCore \
+            -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics \
             -install_name @rpath/FBStyle.dylib \
             Tweak.m -o FBStyle.dylib 2> log.txt; then
             cat log.txt
