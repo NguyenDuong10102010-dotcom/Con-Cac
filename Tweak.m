@@ -23,6 +23,9 @@ static NSArray *FBSDarkFilters(void) {
     return @[inv, hue];
 }
 
+static NSArray *FBSPalette(NSInteger pal, BOOL custom);
+static void FBSLoop(CALayer *l, NSString *path, id from, id to, CGFloat dur, BOOL reverse);
+
 #pragma mark - Huy hieu ten
 
 @interface FBSBadge : UIView
@@ -48,40 +51,36 @@ static NSArray *FBSDarkFilters(void) {
     return self;
 }
 - (void)apply {
-    NSInteger fx = [UD integerForKey:@"fbs_fx"], font = [UD integerForKey:@"fbs_font"];
+    NSInteger fx = [UD integerForKey:@"fbs_fx"], font = [UD integerForKey:@"fbs_font"], pal = [UD integerForKey:@"fbs_npal"];
+    BOOL custom = [UD boolForKey:@"fbs_custom"];
     NSString *nick = [UD stringForKey:@"fbs_nick"] ?: @"";
-    NSString *key = [NSString stringWithFormat:@"%@|%ld|%ld|%@", nick, (long)fx, (long)font, NSStringFromCGRect(self.bounds)];
+    NSArray *three = FBSPalette(pal, custom);
+    NSString *key = [NSString stringWithFormat:@"%@|%ld|%ld|%ld|%@|%@", nick, (long)fx, (long)font, (long)pal,
+                     custom ? [three description] : @"", NSStringFromCGRect(self.bounds)];
     if ([key isEqualToString:self.key]) return;
     self.key = key;
     CGFloat size = MAX(13, MIN(26, self.bounds.size.height * .72));
-    NSArray *names = @[@"", @"SnellRoundhand-Black", @"AmericanTypewriter-Bold", @"Courier-Bold"];
-    UIFont *f = font > 0 ? [UIFont fontWithName:names[font] size:size] : nil;
+    NSArray *names = @[@"", @"SnellRoundhand-Black", @"AmericanTypewriter-Bold", @"Courier-Bold", @"ArialRoundedMTBold", @"Chalkduster"];
+    UIFont *f = font > 0 && font < (NSInteger)names.count ? [UIFont fontWithName:names[font] size:size] : nil;
     self.label.font = f ?: [UIFont systemFontOfSize:size weight:UIFontWeightHeavy];
+    self.label.textAlignment = NSTextAlignmentCenter;
     self.label.text = [NSString stringWithFormat:@"✦ %@ ✦", nick];
     self.grad.frame = self.bounds;
     self.label.frame = self.bounds;
-    NSArray *sets = @[
-        @[UIColor.systemRedColor, UIColor.systemOrangeColor, UIColor.systemGreenColor, UIColor.systemBlueColor, UIColor.systemPurpleColor],
-        @[UIColor.systemPinkColor, UIColor.systemPurpleColor, UIColor.systemTealColor, UIColor.systemPinkColor],
-        @[UIColor.systemRedColor, UIColor.systemOrangeColor, UIColor.systemYellowColor, UIColor.systemRedColor]];
-    NSMutableArray *a = [NSMutableArray array], *b = [NSMutableArray array];
-    for (UIColor *c in sets[fx]) [a addObject:(id)c.CGColor];
-    [b addObjectsFromArray:[a subarrayWithRange:NSMakeRange(1, a.count - 1)]];
-    [b addObject:a[0]];
-    self.grad.colors = a;
-    CABasicAnimation *an = [CABasicAnimation animationWithKeyPath:@"colors"];
-    an.toValue = b;
-    an.duration = 1.2;
-    an.autoreverses = YES;
-    an.repeatCount = HUGE_VALF;
-    an.removedOnCompletion = NO;
-    [self.grad addAnimation:an forKey:@"c"];
+    self.grad.colors = @[three[0], three[1], three[2], three[0]];
+    [self.grad removeAllAnimations];
+    [self.layer removeAllAnimations];
+    FBSLoop(self.grad, @"colors", self.grad.colors, @[three[1], three[2], three[0], three[1]], 1.2, YES);
+    if (fx == 1) FBSLoop(self.grad, @"opacity", @1, @.3, .5, YES);
+    if (fx == 2) FBSLoop(self.layer, @"transform.scale", @1, @1.08, .45, YES);
+    if (fx == 3) FBSLoop(self.layer, @"transform.rotation.z", @-.03, @.03, .18, YES);
 }
 @end
 
 #pragma mark - Kho 1600 khung: 20 mau x 10 dang x 8 hoa tiet
 
-#define FBS_COUNT 1600
+#define FBS_PALS 60
+#define FBS_COUNT (FBS_PALS * 80)
 static const uint32_t kPal[20][3] = {
     {0xFF0080,0x7928CA,0x00DFD8},
     {0xF9D423,0xFF4E50,0xF9D423},
@@ -106,6 +105,28 @@ static const uint32_t kPal[20][3] = {
 
 static UIColor *FBSHex(uint32_t h) {
     return [UIColor colorWithRed:((h >> 16) & 255) / 255.0 green:((h >> 8) & 255) / 255.0 blue:(h & 255) / 255.0 alpha:1];
+}
+
+// 20 bo chon tay + 40 bo phoi theo vong mau; custom = 3 mau tu pha
+static NSArray *FBSPalette(NSInteger pal, BOOL custom) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (int i = 0; i < 3; i++) {
+        UIColor *c;
+        if (custom) {
+            NSString *key = [NSString stringWithFormat:@"fbs_h%d", i];
+            CGFloat h = [UD objectForKey:key] ? [UD floatForKey:key] : i * .33;
+            c = [UIColor colorWithHue:h saturation:.85 brightness:1 alpha:1];
+        } else if (pal < 20) {
+            c = FBSHex(kPal[pal][i]);
+        } else {
+            static const CGFloat off[4][3] = {{0, .08, .16}, {0, .33, .66}, {0, .5, .08}, {0, .2, .8}};
+            NSInteger k = pal - 20;
+            CGFloat h = fmod(k * .618 + off[k % 4][i], 1);
+            c = [UIColor colorWithHue:h saturation:k % 5 == 4 ? .42 : .9 brightness:1 alpha:1];
+        }
+        [out addObject:(id)c.CGColor];
+    }
+    return out;
 }
 
 static UIBezierPath *FBSShape(NSInteger shape, CGFloat side) {
@@ -150,7 +171,8 @@ static void FBSLoop(CALayer *l, NSString *path, id from, id to, CGFloat dur, BOO
 }
 
 static CALayer *FBSMakeFrame(NSInteger idx, CGFloat side) {
-    NSInteger pal = idx % 20, shape = (idx / 20) % 10, deco = (idx / 200) % 8;
+    NSInteger pal = idx % FBS_PALS, shape = (idx / FBS_PALS) % 10, deco = (idx / (FBS_PALS * 10)) % 8;
+    NSArray *cols = FBSPalette(pal, [UD boolForKey:@"fbs_custom"]);
     CGRect box = CGRectMake(0, 0, side, side);
     CALayer *root = [CALayer layer];
     root.frame = box;
@@ -172,7 +194,7 @@ static CALayer *FBSMakeFrame(NSInteger idx, CGFloat side) {
     g.type = kCAGradientLayerConic;
     g.startPoint = CGPointMake(.5, .5);
     g.endPoint = CGPointMake(.5, 0);
-    id a = (id)FBSHex(kPal[pal][0]).CGColor, b = (id)FBSHex(kPal[pal][1]).CGColor, c = (id)FBSHex(kPal[pal][2]).CGColor;
+    id a = cols[0], b = cols[1], c = cols[2];
     g.colors = @[a, b, c, a, b, c, a];
     FBSLoop(g, @"transform.rotation.z", @0, @(2 * M_PI), 2.5 + pal % 4, NO);
     [holder addSublayer:g];
@@ -192,7 +214,7 @@ static CALayer *FBSMakeFrame(NSInteger idx, CGFloat side) {
         t.fontSize = fs;
         t.alignmentMode = kCAAlignmentCenter;
         t.contentsScale = UIScreen.mainScreen.scale;
-        t.foregroundColor = FBSHex(kPal[pal][i % 3]).CGColor;
+        t.foregroundColor = (__bridge CGColorRef)cols[i % 3];
         t.shadowColor = t.foregroundColor;
         t.shadowOpacity = 1;
         t.shadowRadius = 4;
@@ -224,7 +246,8 @@ static NSString *FBSKey(CALayer *l) {
     return [NSString stringWithFormat:@"%@|%.0f|%.0f", NSStringFromClass([owner class]), l.bounds.size.width, l.bounds.size.height];
 }
 static BOOL FBSIsOurs(CALayer *l) {
-    return [l.delegate isKindOfClass:[FBSDragon class]] || [l.delegate isKindOfClass:[FBSBadge class]];
+    NSString *n = NSStringFromClass([l.delegate class]);
+    return [n hasPrefix:@"FBS"];
 }
 static BOOL FBSAlive(CALayer *l) {
     for (CALayer *p = l; p; p = p.superlayer) {
@@ -319,17 +342,20 @@ static void FBSOverlay(UIWindow *mine) {
         }
         if (gFrame.superview != host) [host addSubview:gFrame];
         [host bringSubviewToFront:gFrame];
-        gFrame.bounds = CGRectMake(0, 0, r.size.width, r.size.width);
-        gFrame.center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
+        CGFloat side = r.size.width * ([UD objectForKey:@"fbs_size"] ? [UD floatForKey:@"fbs_size"] : 1);
+        gFrame.bounds = CGRectMake(0, 0, side, side);
+        gFrame.center = CGPointMake(CGRectGetMidX(r) + [UD floatForKey:@"fbs_dx"], CGRectGetMidY(r) + [UD floatForKey:@"fbs_dy"]);
+        gFrame.layer.speed = [UD objectForKey:@"fbs_speed"] ? [UD floatForKey:@"fbs_speed"] : 1;
         gFrame.layer.filters = FBSNeedsInvert(host) ? FBSDarkFilters() : nil;
         NSInteger idx = MAX(0, MIN(FBS_COUNT - 1, [UD integerForKey:@"fbs_frame"]));
-        NSString *style = [NSString stringWithFormat:@"%ld|%ld|%.0f", (long)mode, (long)idx, r.size.width];
+        NSString *style = [NSString stringWithFormat:@"%ld|%ld|%.0f|%@", (long)mode, (long)idx, side,
+                           [UD boolForKey:@"fbs_custom"] ? [FBSPalette(0, YES) description] : @""];
         if (![style isEqualToString:gFrame.accessibilityIdentifier]) {
             gFrame.accessibilityIdentifier = style;
             for (CALayer *l in [gFrame.layer.sublayers copy]) [l removeFromSuperlayer];
             [gFrame.layer removeAllAnimations];
             gFrame.image = mode == 2 ? img : nil;
-            if (mode == 1) [gFrame.layer addSublayer:FBSMakeFrame(idx, r.size.width)];
+            if (mode == 1) [gFrame.layer addSublayer:FBSMakeFrame(idx, side)];
             else FBSLoop(gFrame.layer, @"transform.scale", @1, @1.05, 1.4, YES);
         }
     }
@@ -359,8 +385,68 @@ static UIColor *FBSBackground(UIView *v) {
     return night ? [UIColor colorWithRed:.145 green:.145 blue:.153 alpha:1] : UIColor.whiteColor;
 }
 
+#pragma mark - Ngon ngu tu che
+
+static NSString *FBSLang(NSString *s, NSInteger mode) {
+    if (mode == 1) {
+        NSString *o = s;
+        NSArray *pairs = @[@[@"không", @"hông"], @[@"gì", @"j"], @[@"được", @"đc"], @[@"rồi", @"rùi"], @[@"ph", @"f"], @[@"qu", @"w"], @[@"ng ", @"g "]];
+        for (NSArray *p in pairs)
+            o = [o stringByReplacingOccurrencesOfString:p[0] withString:p[1] options:NSCaseInsensitiveSearch range:NSMakeRange(0, o.length)];
+        return o;
+    }
+    if (mode == 6) {
+        NSMutableArray *words = [NSMutableArray array];
+        for (NSString *w in [s componentsSeparatedByString:@" "])
+            [words addObject:[w rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet].length ? @"meo" : w];
+        return [words componentsJoinedByString:@" "];
+    }
+    NSString *plain = [[s.lowercaseString stringByReplacingOccurrencesOfString:@"đ" withString:@"d"]
+                       stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:nil];
+    NSString *abc = @"abcdefghijklmnopqrstuvwxyz";
+    NSString *leet = @"48cd3f9h1jklmn0pqr57uvwxy2";
+    NSString *flip = @"ɐqɔpǝɟƃɥᴉɾʞlɯuodbɹsʇnʌʍxʎz";
+    NSString *small = @"ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡxʏᴢ";
+    NSMutableString *out = [NSMutableString string];
+    [plain enumerateSubstringsInRange:NSMakeRange(0, plain.length) options:NSStringEnumerationByComposedCharacterSequences
+                           usingBlock:^(NSString *ch, NSRange r, NSRange e, BOOL *stop) {
+        NSUInteger i = ch.length == 1 ? [abc rangeOfString:ch].location : NSNotFound;
+        NSString *to = ch;
+        if (i != NSNotFound) {
+            if (mode == 2) to = [leet substringWithRange:NSMakeRange(i, 1)];
+            if (mode == 3) to = [flip substringWithRange:NSMakeRange(i, 1)];
+            if (mode == 4) to = [small substringWithRange:NSMakeRange(i, 1)];
+            if (mode == 5) to = [NSString stringWithFormat:@"%C", (unichar)(0x24D0 + i)];
+        }
+        if (mode == 3) [out insertString:to atIndex:0]; else [out appendString:to];
+    }];
+    return out;
+}
+
+static char kOrig, kShown;
+static void FBSApplyLang(UILabel *l) {
+    NSInteger mode = [UD integerForKey:@"fbs_lang"];
+    NSString *shown = objc_getAssociatedObject(l, &kShown);
+    NSAttributedString *orig = objc_getAssociatedObject(l, &kOrig);
+    if (!shown || ![l.text isEqualToString:shown]) orig = l.attributedText; // chu moi do app dat
+    if (!orig.length || (!mode && !shown)) return;
+    NSMutableAttributedString *next = [NSMutableAttributedString new];
+    if (mode) {
+        [orig enumerateAttributesInRange:NSMakeRange(0, orig.length) options:0
+                              usingBlock:^(NSDictionary *attrs, NSRange r, BOOL *stop) {
+            NSAttributedString *part = [[NSAttributedString alloc] initWithString:FBSLang([orig.string substringWithRange:r], mode) attributes:attrs];
+            if (mode == 3) [next insertAttributedString:part atIndex:0]; else [next appendAttributedString:part];
+        }];
+    }
+    NSAttributedString *result = mode ? next : orig;
+    if (![l.text isEqualToString:result.string]) l.attributedText = result;
+    objc_setAssociatedObject(l, &kOrig, mode ? orig : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(l, &kShown, mode ? l.text : nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
 static void FBSScan(UIView *v, BOOL dark, BOOL insideImage) {
-    if ([v isKindOfClass:[FBSBadge class]] || [v isKindOfClass:[FBSDragon class]]) return;
+    if ([NSStringFromClass(v.class) hasPrefix:@"FBS"]) return;
+    if ([v isKindOfClass:[UILabel class]]) FBSApplyLang((UILabel *)v);
     CGSize s = v.bounds.size;
     NSString *cls = NSStringFromClass(v.class);
 
@@ -380,7 +466,51 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage) {
     for (UIView *sub in [v.subviews copy]) FBSScan(sub, dark, insideImage || isMedia);
 }
 
-#pragma mark - Menu an khi chup/ghi man hinh
+#pragma mark - Hieu ung roi
+
+@interface FBSFx : UIView
+@end
+@implementation FBSFx
+@end
+static FBSFx *gFx;
+
+static void FBSParticles(UIWindow *mine) {
+    NSInteger kind = [UD integerForKey:@"fbs_rain"];
+    UIWindow *w = FBSAppWindows(mine).firstObject;
+    if (!kind || !w) { [gFx removeFromSuperview]; gFx = nil; return; }
+    if (gFx && gFx.superview == w && gFx.tag == kind) { [w bringSubviewToFront:gFx]; return; }
+    [gFx removeFromSuperview];
+    gFx = [[FBSFx alloc] initWithFrame:w.bounds];
+    gFx.userInteractionEnabled = NO;
+    gFx.tag = kind;
+    NSArray *glyph = @[@"", @"❄", @"♥", @"✦", @"✿"];
+    NSArray *tint = @[UIColor.clearColor, UIColor.systemTealColor, UIColor.systemPinkColor, UIColor.systemYellowColor, UIColor.systemPurpleColor];
+    UIImage *img = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(24, 24)] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        [[glyph[kind] stringByAppendingString:@"\uFE0E"] drawAtPoint:CGPointMake(2, 0)
+            withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:20], NSForegroundColorAttributeName: tint[kind]}];
+    }];
+    CAEmitterLayer *e = [CAEmitterLayer layer];
+    e.emitterShape = kCAEmitterLayerLine;
+    e.emitterPosition = CGPointMake(w.bounds.size.width / 2, -20);
+    e.emitterSize = CGSizeMake(w.bounds.size.width, 1);
+    CAEmitterCell *c = [CAEmitterCell emitterCell];
+    c.contents = (id)img.CGImage;
+    c.contentsScale = img.scale;
+    c.birthRate = 6;
+    c.lifetime = 14;
+    c.velocity = 70;
+    c.velocityRange = 40;
+    c.emissionLongitude = M_PI;
+    c.emissionRange = .4;
+    c.spinRange = 2;
+    c.scale = .8;
+    c.scaleRange = .4;
+    e.emitterCells = @[c];
+    [gFx.layer addSublayer:e];
+    [w addSubview:gFx];
+}
+
+#pragma mark - Menu ZypainFb (an khi chup/ghi man hinh)
 
 @interface FBSWindow : UIWindow
 @property (nonatomic, weak) UIView *container;
@@ -393,13 +523,31 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage) {
 }
 @end
 
-@interface FBSMenu : NSObject <UITextFieldDelegate>
+@interface FBSCell : UICollectionViewCell
+@end
+@implementation FBSCell
+@end
+
+static CAGradientLayer *FBSBar(CGRect f, NSArray *colors) {
+    CAGradientLayer *g = [CAGradientLayer layer];
+    g.frame = f;
+    g.colors = colors;
+    g.startPoint = CGPointMake(0, 0);
+    g.endPoint = CGPointMake(1, 1);
+    return g;
+}
+
+@interface FBSMenu : NSObject <UITextFieldDelegate, UICollectionViewDataSource, UICollectionViewDelegate, UIPickerViewDataSource, UIPickerViewDelegate>
 @property (nonatomic, strong) FBSWindow *window;
-@property (nonatomic, strong) UITextField *secure, *real, *nick;
+@property (nonatomic, strong) UITextField *secure;
 @property (nonatomic, strong) UIView *panel;
 @property (nonatomic, strong) UIButton *button;
-@property (nonatomic, strong) UISlider *slider;
-@property (nonatomic, strong) UILabel *frameLabel;
+@property (nonatomic, strong) NSArray<UIView *> *pages;
+@property (nonatomic, strong) UICollectionView *grid, *colors;
+@property (nonatomic, strong) CAGradientLayer *mixBar;
+@property (nonatomic) NSInteger ticks;
+@property (nonatomic, strong) NSArray<NSString *> *codes;
+@property (nonatomic, strong) UIPickerView *picker;
 @end
 
 @implementation FBSMenu
@@ -415,7 +563,7 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage) {
     self.secure.secureTextEntry = YES;
     [self.secure layoutIfNeeded];
     UIView *canvas = self.secure.subviews.firstObject;
-    if (!canvas) return NO; // khong an duoc thi khong hien menu
+    if (!canvas) return NO;
 
     self.window = [[FBSWindow alloc] initWithFrame:b];
     if (scene) self.window.windowScene = scene;
@@ -423,91 +571,299 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage) {
     self.window.rootViewController = [UIViewController new];
     self.window.rootViewController.view.backgroundColor = UIColor.clearColor;
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-
     for (UIView *x in [canvas.subviews copy]) [x removeFromSuperview];
     [canvas removeFromSuperview];
     canvas.translatesAutoresizingMaskIntoConstraints = YES;
     canvas.frame = b;
-    canvas.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     canvas.userInteractionEnabled = YES;
     [self.window.rootViewController.view addSubview:canvas];
     self.window.container = canvas;
 
+    NSArray *brand = @[(id)FBSHex(0xFF0080).CGColor, (id)FBSHex(0x7928CA).CGColor, (id)FBSHex(0x00C6FF).CGColor];
     self.button = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.button.frame = CGRectMake(12, 140, 48, 48);
-    self.button.backgroundColor = [UIColor colorWithRed:.35 green:.4 blue:.95 alpha:1];
-    self.button.layer.cornerRadius = 24;
-    [self.button setTitle:@"✦" forState:UIControlStateNormal];
+    self.button.frame = CGRectMake(12, 140, 52, 52);
+    CAGradientLayer *bg = FBSBar(self.button.bounds, brand);
+    bg.cornerRadius = 26;
+    [self.button.layer insertSublayer:bg atIndex:0];
+    UILabel *z = [self label:@"Z" frame:self.button.bounds size:26];
+    z.textAlignment = NSTextAlignmentCenter;
+    [self.button addSubview:z];
     [self.button addTarget:self action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
     [self.button addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)]];
-    [canvas addSubview:self.button];
 
-    CGFloat w = MIN(320, b.size.width - 32);
-    self.panel = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - w) / 2, 70, w, 500)];
-    self.panel.backgroundColor = [UIColor colorWithRed:.17 green:.18 blue:.2 alpha:.98];
-    self.panel.layer.cornerRadius = 18;
+    CGFloat w = MIN(360, b.size.width - 16), h = MIN(580, b.size.height - 110);
+    self.panel = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - w) / 2, (b.size.height - h) / 2 + 20, w, h)];
+    self.panel.backgroundColor = FBSHex(0x12121C);
+    self.panel.layer.cornerRadius = 24;
+    self.panel.layer.borderWidth = 1;
+    self.panel.layer.borderColor = FBSHex(0x7928CA).CGColor;
+    self.panel.clipsToBounds = YES;
     self.panel.hidden = YES;
     [canvas addSubview:self.panel];
+    [canvas addSubview:self.button];
 
-    UIStackView *st = [[UIStackView alloc] initWithFrame:CGRectInset(self.panel.bounds, 14, 14)];
-    st.axis = UILayoutConstraintAxisVertical;
-    st.distribution = UIStackViewDistributionEqualSpacing;
-    [self.panel addSubview:st];
+    [self.panel.layer addSublayer:FBSBar(CGRectMake(0, 0, w, 54), brand)];
+    [self.panel addSubview:[self label:@"✦ ZypainFb" frame:CGRectMake(18, 0, w - 80, 54) size:24]];
+    [self.panel addSubview:[self button:@"✕" frame:CGRectMake(w - 52, 7, 40, 40) action:@selector(toggle) tag:0]];
+    UISegmentedControl *tabs = [self seg:@[@"Khung", @"Tên", @"Màu", @"Thêm", @"Ngữ"] key:@"fbs_tab" frame:CGRectMake(10, 62, w - 20, 34)];
+    [self.panel addSubview:tabs];
 
-    UILabel *title = [UILabel new];
-    title.text = @"✦ FBStyle";
-    title.textColor = UIColor.whiteColor;
-    title.font = [UIFont boldSystemFontOfSize:18];
-    [st addArrangedSubview:title];
-    [st addArrangedSubview:[self seg:@[@"Gốc", @"Trắng", @"Đen"] key:@"fbs_theme"]];
-    self.real = [self field:@"Tên đang hiện của bạn" key:@"fbs_real"];
-    self.nick = [self field:@"Biệt danh muốn hiện" key:@"fbs_nick"];
-    [st addArrangedSubview:self.real];
-    [st addArrangedSubview:self.nick];
-    [st addArrangedSubview:[self seg:@[@"Đậm", @"Bay bướm", @"Máy chữ", @"Code"] key:@"fbs_font"]];
-    [st addArrangedSubview:[self seg:@[@"Cầu vồng", @"Neon", @"Lửa"] key:@"fbs_fx"]];
-    [st addArrangedSubview:[self seg:@[@"Tắt", @"Kho 1600", @"Rồng vàng"] key:@"fbs_ring"]];
+    CGFloat ph = h - 104, cw = w - 20;
+    NSMutableArray *pages = [NSMutableArray array];
+    for (int i = 0; i < 5; i++) {
+        UIView *p = [[UIView alloc] initWithFrame:CGRectMake(10, 104, cw, ph)];
+        [self.panel addSubview:p];
+        [pages addObject:p];
+    }
+    self.pages = pages;
 
-    self.slider = [UISlider new];
-    self.slider.maximumValue = FBS_COUNT - 1;
-    self.slider.value = [UD integerForKey:@"fbs_frame"];
-    [self.slider addTarget:self action:@selector(slid:) forControlEvents:UIControlEventValueChanged];
-    [st addArrangedSubview:self.slider];
+    // Trang 1: kho khung
+    UIView *p = pages[0];
+    [p addSubview:[self seg:@[@"○", @"◎", @"┄", @"⋯", @"≈", @"✽", @"✴", @"❀", @"⬡", @"◔"] key:@"fbs_shape" frame:CGRectMake(0, 0, cw, 30)]];
+    [p addSubview:[self seg:@[@"∅", @"✦", @"♥", @"✿", @"♛", @"❄", @"●", @"★"] key:@"fbs_deco" frame:CGRectMake(0, 36, cw, 30)]];
+    self.grid = [self collection:CGRectMake(0, 72, cw, ph - 112) item:floor((cw - 24) / 4)];
+    [p addSubview:self.grid];
+    CGFloat bw = cw / 4;
+    [p addSubview:[self button:@"Tắt" frame:CGRectMake(0, ph - 36, bw, 30) action:@selector(ring:) tag:0]];
+    [p addSubview:[self button:@"🐉 Rồng" frame:CGRectMake(bw, ph - 36, bw, 30) action:@selector(ring:) tag:2]];
+    [p addSubview:[self button:@"🎲" frame:CGRectMake(2 * bw, ph - 36, bw, 30) action:@selector(dice) tag:0]];
+    [p addSubview:[self button:@"📌 Avatar" frame:CGRectMake(3 * bw, ph - 36, bw, 30) action:@selector(startPick:) tag:0]];
 
-    self.frameLabel = [UILabel new];
-    self.frameLabel.textColor = UIColor.whiteColor;
-    self.frameLabel.textAlignment = NSTextAlignmentCenter;
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self btn:@"◀" tag:-1], self.frameLabel, [self btn:@"🎲" tag:0], [self btn:@"▶" tag:1]]];
-    row.distribution = UIStackViewDistributionFillEqually;
-    [st addArrangedSubview:row];
-    [self pick:(NSInteger)self.slider.value];
+    // Trang 2: ten
+    p = pages[1];
+    [p addSubview:[self field:@"Tên thật đang hiện" key:@"fbs_real" y:0 width:cw]];
+    [p addSubview:[self field:@"Biệt danh muốn hiện" key:@"fbs_nick" y:46 width:cw]];
+    [p addSubview:[self button:@"📌 Chạm chọn tên trên màn hình" frame:CGRectMake(0, 94, cw, 36) action:@selector(startPick:) tag:1]];
+    [p addSubview:[self label:@"Kiểu chữ" frame:CGRectMake(0, 140, cw, 20) size:13]];
+    [p addSubview:[self seg:@[@"Đậm", @"Bay", @"Máy", @"Code", @"Tròn", @"Phấn"] key:@"fbs_font" frame:CGRectMake(0, 164, cw, 32)]];
+    [p addSubview:[self label:@"Hiệu ứng" frame:CGRectMake(0, 206, cw, 20) size:13]];
+    [p addSubview:[self seg:@[@"Chạy màu", @"Nhấp nháy", @"Nảy", @"Lắc"] key:@"fbs_fx" frame:CGRectMake(0, 230, cw, 32)]];
 
-    UIStackView *pickRow = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self pickButton:@"📌 Chọn avatar" kind:0], [self pickButton:@"📌 Chọn tên" kind:1]]];
-    pickRow.distribution = UIStackViewDistributionFillEqually;
-    [st addArrangedSubview:pickRow];
+    // Trang 3: mau
+    p = pages[2];
+    [p addSubview:[self label:@"60 bộ màu (dùng cho khung và tên)" frame:CGRectMake(0, 0, cw, 20) size:13]];
+    self.colors = [self collection:CGRectMake(0, 26, cw, ph - 190) item:floor((cw - 40) / 6)];
+    [p addSubview:self.colors];
+    [p addSubview:[self label:@"Tự pha 3 màu" frame:CGRectMake(0, ph - 158, cw - 60, 30) size:14]];
+    [p addSubview:[self toggle:@"fbs_custom" frame:CGRectMake(cw - 52, ph - 158, 52, 30)]];
+    self.mixBar = FBSBar(CGRectMake(0, ph - 122, cw, 12), @[]);
+    self.mixBar.cornerRadius = 6;
+    [p.layer addSublayer:self.mixBar];
+    for (int i = 0; i < 3; i++)
+        [p addSubview:[self slider:[NSString stringWithFormat:@"fbs_h%d", i] min:0 max:1 def:i * .33 frame:CGRectMake(0, ph - 104 + i * 32, cw, 28)]];
+
+    // Trang 4: them
+    p = pages[3];
+    [p addSubview:[self label:@"Giao diện (FB đang tối thì để Gốc)" frame:CGRectMake(0, 0, cw, 20) size:13]];
+    [p addSubview:[self seg:@[@"Gốc", @"Trắng", @"Đen"] key:@"fbs_theme" frame:CGRectMake(0, 24, cw, 30)]];
+    [p addSubview:[self label:@"Mưa hiệu ứng" frame:CGRectMake(0, 60, cw, 20) size:13]];
+    [p addSubview:[self seg:@[@"Tắt", @"❄", @"♥", @"✦", @"✿"] key:@"fbs_rain" frame:CGRectMake(0, 84, cw, 30)]];
+    NSArray *rows = @[@[@"Cỡ khung", @"fbs_size", @.7, @1.4, @1], @[@"Lệch ngang", @"fbs_dx", @-40, @40, @0],
+                      @[@"Lệch dọc", @"fbs_dy", @-40, @40, @0], @[@"Tốc độ", @"fbs_speed", @.2, @3, @1],
+                      @[@"Độ mờ nút Z", @"fbs_alpha", @.15, @1, @1]];
+    CGFloat y = 122;
+    for (NSArray *r in rows) {
+        [p addSubview:[self label:r[0] frame:CGRectMake(0, y, 100, 30) size:13]];
+        [p addSubview:[self slider:r[1] min:[r[2] floatValue] max:[r[3] floatValue] def:[r[4] floatValue] frame:CGRectMake(104, y, cw - 104, 30)]];
+        y += 34;
+    }
+    [p addSubview:[self label:@"Tự đổi khung mỗi 5 giây" frame:CGRectMake(0, y, cw - 60, 30) size:13]];
+    [p addSubview:[self toggle:@"fbs_auto" frame:CGRectMake(cw - 52, y, 52, 30)]];
+    [p addSubview:[self button:@"Đặt lại tất cả" frame:CGRectMake(0, y + 38, cw, 32) action:@selector(reset) tag:0]];
+
+    // Trang 5: ngon ngu
+    p = pages[4];
+    [p addSubview:[self label:@"Ngôn ngữ tự chế" frame:CGRectMake(0, 0, cw, 20) size:13]];
+    [p addSubview:[self seg:@[@"Tắt", @"Teen", @"1337", @"Ngược", @"ɴʜỏ", @"Ⓑóng", @"Mèo"] key:@"fbs_lang" frame:CGRectMake(0, 26, cw, 32)]];
+    [p addSubview:[self label:@"Ngôn ngữ có sẵn trong app" frame:CGRectMake(0, 72, cw, 20) size:13]];
+    NSMutableArray *codes = [NSMutableArray array];
+    for (NSString *code in [NSBundle.mainBundle.localizations sortedArrayUsingSelector:@selector(compare:)])
+        if (![code isEqualToString:@"Base"]) [codes addObject:code];
+    self.codes = codes;
+    self.picker = [[UIPickerView alloc] initWithFrame:CGRectMake(0, 96, cw, 180)];
+    self.picker.dataSource = self;
+    self.picker.delegate = self;
+    [p addSubview:self.picker];
+    [p addSubview:[self button:@"Áp dụng (rồi tắt app, mở lại)" frame:CGRectMake(0, 284, cw, 36) action:@selector(setLanguage) tag:0]];
+    [p addSubview:[self button:@"Theo ngôn ngữ của máy" frame:CGRectMake(0, 328, cw, 36) action:@selector(clearLanguage) tag:0]];
 
     self.window.hidden = NO;
+    [self refresh];
     return YES;
 }
 
-- (UIButton *)pickButton:(NSString *)title kind:(NSInteger)kind {
-    UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
-    [x setTitle:title forState:UIControlStateNormal];
-    x.tag = kind;
-    [x addTarget:self action:@selector(startPick:) forControlEvents:UIControlEventTouchUpInside];
+#pragma mark Thanh phan
+
+- (UILabel *)label:(NSString *)t frame:(CGRect)f size:(CGFloat)size {
+    UILabel *l = [[UILabel alloc] initWithFrame:f];
+    l.text = t;
+    l.textColor = UIColor.whiteColor;
+    l.font = [UIFont systemFontOfSize:size weight:UIFontWeightBold];
+    return l;
+}
+- (UIButton *)button:(NSString *)t frame:(CGRect)f action:(SEL)a tag:(NSInteger)tag {
+    UIButton *x = [UIButton buttonWithType:UIButtonTypeCustom];
+    x.frame = CGRectInset(f, 2, 0);
+    x.tag = tag;
+    x.backgroundColor = [UIColor colorWithWhite:1 alpha:.12];
+    x.layer.cornerRadius = 10;
+    x.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    [x setTitle:t forState:UIControlStateNormal];
+    [x addTarget:self action:a forControlEvents:UIControlEventTouchUpInside];
     return x;
+}
+- (UISegmentedControl *)seg:(NSArray *)items key:(NSString *)key frame:(CGRect)f {
+    UISegmentedControl *s = [[UISegmentedControl alloc] initWithItems:items];
+    s.frame = f;
+    s.selectedSegmentIndex = [UD integerForKey:key];
+    s.selectedSegmentTintColor = FBSHex(0x7928CA);
+    s.accessibilityIdentifier = key;
+    [s addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
+    return s;
+}
+- (UISlider *)slider:(NSString *)key min:(float)lo max:(float)hi def:(float)def frame:(CGRect)f {
+    UISlider *s = [[UISlider alloc] initWithFrame:f];
+    s.minimumValue = lo;
+    s.maximumValue = hi;
+    s.value = [UD objectForKey:key] ? [UD floatForKey:key] : def;
+    s.minimumTrackTintColor = FBSHex(0xFF0080);
+    s.accessibilityIdentifier = key;
+    [s addTarget:self action:@selector(slid:) forControlEvents:UIControlEventValueChanged];
+    return s;
+}
+- (UISwitch *)toggle:(NSString *)key frame:(CGRect)f {
+    UISwitch *s = [[UISwitch alloc] initWithFrame:f];
+    s.on = [UD boolForKey:key];
+    s.onTintColor = FBSHex(0x7928CA);
+    s.accessibilityIdentifier = key;
+    [s addTarget:self action:@selector(switched:) forControlEvents:UIControlEventValueChanged];
+    return s;
+}
+- (UITextField *)field:(NSString *)hint key:(NSString *)key y:(CGFloat)y width:(CGFloat)w {
+    UITextField *t = [[UITextField alloc] initWithFrame:CGRectMake(0, y, w, 38)];
+    t.placeholder = hint;
+    t.text = [UD stringForKey:key];
+    t.borderStyle = UITextBorderStyleRoundedRect;
+    t.accessibilityIdentifier = key;
+    t.delegate = self;
+    [t addTarget:self action:@selector(typed:) forControlEvents:UIControlEventEditingChanged];
+    return t;
+}
+- (UICollectionView *)collection:(CGRect)f item:(CGFloat)side {
+    UICollectionViewFlowLayout *flow = [UICollectionViewFlowLayout new];
+    flow.itemSize = CGSizeMake(side, side);
+    flow.minimumInteritemSpacing = 8;
+    flow.minimumLineSpacing = 8;
+    UICollectionView *c = [[UICollectionView alloc] initWithFrame:f collectionViewLayout:flow];
+    c.backgroundColor = UIColor.clearColor;
+    c.dataSource = self;
+    c.delegate = self;
+    [c registerClass:[FBSCell class] forCellWithReuseIdentifier:@"c"];
+    return c;
+}
+
+#pragma mark Luoi khung va mau
+
+- (NSInteger)frameIndex:(NSInteger)pal {
+    return pal + FBS_PALS * [UD integerForKey:@"fbs_shape"] + FBS_PALS * 10 * [UD integerForKey:@"fbs_deco"];
+}
+- (NSInteger)collectionView:(UICollectionView *)c numberOfItemsInSection:(NSInteger)s { return FBS_PALS; }
+- (UICollectionViewCell *)collectionView:(UICollectionView *)c cellForItemAtIndexPath:(NSIndexPath *)ip {
+    UICollectionViewCell *cell = [c dequeueReusableCellWithReuseIdentifier:@"c" forIndexPath:ip];
+    for (CALayer *l in [cell.contentView.layer.sublayers copy]) [l removeFromSuperlayer];
+    CGFloat side = cell.bounds.size.width;
+    BOOL chosen;
+    if (c == self.grid) {
+        NSInteger idx = [self frameIndex:ip.item];
+        [cell.contentView.layer addSublayer:FBSMakeFrame(idx, side)];
+        chosen = [UD integerForKey:@"fbs_ring"] == 1 && [UD integerForKey:@"fbs_frame"] == idx;
+    } else {
+        CAGradientLayer *g = FBSBar(CGRectInset(cell.bounds, 3, 3), FBSPalette(ip.item, NO));
+        g.cornerRadius = g.frame.size.width / 2;
+        [cell.contentView.layer addSublayer:g];
+        chosen = [UD integerForKey:@"fbs_npal"] == ip.item;
+    }
+    cell.contentView.layer.cornerRadius = 12;
+    cell.contentView.backgroundColor = chosen ? [UIColor colorWithWhite:1 alpha:.22] : UIColor.clearColor;
+    return cell;
+}
+- (void)collectionView:(UICollectionView *)c didSelectItemAtIndexPath:(NSIndexPath *)ip {
+    if (c == self.grid) {
+        [UD setInteger:[self frameIndex:ip.item] forKey:@"fbs_frame"];
+        [UD setInteger:1 forKey:@"fbs_ring"];
+    } else {
+        [UD setInteger:ip.item forKey:@"fbs_npal"];
+        // doi mau cho ca khung dang chon
+        NSInteger f = [UD integerForKey:@"fbs_frame"];
+        [UD setInteger:f - f % FBS_PALS + ip.item forKey:@"fbs_frame"];
+        [UD setBool:NO forKey:@"fbs_custom"];
+    }
+    [self refresh];
+}
+
+#pragma mark Ngon ngu app
+
+- (NSInteger)numberOfComponentsInPickerView:(UIPickerView *)p { return 1; }
+- (NSInteger)pickerView:(UIPickerView *)p numberOfRowsInComponent:(NSInteger)c { return self.codes.count; }
+- (NSString *)pickerView:(UIPickerView *)p titleForRow:(NSInteger)row forComponent:(NSInteger)c {
+    NSString *code = self.codes[row];
+    return [[NSLocale localeWithLocaleIdentifier:code] localizedStringForLocaleIdentifier:code] ?: code;
+}
+- (void)setLanguage {
+    if (!self.codes.count) return;
+    [UD setObject:@[self.codes[[self.picker selectedRowInComponent:0]]] forKey:@"AppleLanguages"];
+    [UD setBool:YES forKey:@"fbs_setLang"];
+}
+- (void)clearLanguage {
+    [UD removeObjectForKey:@"AppleLanguages"];
+    [UD removeObjectForKey:@"fbs_setLang"];
+}
+
+#pragma mark Su kien
+
+- (void)refresh {
+    NSInteger tab = [UD integerForKey:@"fbs_tab"];
+    for (NSInteger i = 0; i < (NSInteger)self.pages.count; i++) self.pages[i].hidden = i != tab;
+    [self.grid reloadData];
+    [self.colors reloadData];
+    self.mixBar.colors = FBSPalette(0, YES);
+    self.button.alpha = [UD objectForKey:@"fbs_alpha"] ? [UD floatForKey:@"fbs_alpha"] : 1;
+    [self tick];
+}
+- (void)changed:(UISegmentedControl *)s { [UD setInteger:s.selectedSegmentIndex forKey:s.accessibilityIdentifier]; [self refresh]; }
+- (void)slid:(UISlider *)s {
+    [UD setFloat:s.value forKey:s.accessibilityIdentifier];
+    self.mixBar.colors = FBSPalette(0, YES);
+    self.button.alpha = [UD objectForKey:@"fbs_alpha"] ? [UD floatForKey:@"fbs_alpha"] : 1;
+    [self tick];
+}
+- (void)switched:(UISwitch *)s { [UD setBool:s.on forKey:s.accessibilityIdentifier]; [self refresh]; }
+- (void)typed:(UITextField *)t { [UD setObject:t.text forKey:t.accessibilityIdentifier]; }
+- (void)textFieldDidBeginEditing:(UITextField *)t { [self.window makeKeyWindow]; }
+- (void)textFieldDidEndEditing:(UITextField *)t { [FBSAppWindows(self.window).firstObject makeKeyWindow]; }
+- (BOOL)textFieldShouldReturn:(UITextField *)t { [t resignFirstResponder]; [self tick]; return YES; }
+- (void)ring:(UIButton *)x { [UD setInteger:x.tag forKey:@"fbs_ring"]; [self refresh]; }
+- (void)dice {
+    [UD setInteger:arc4random_uniform(FBS_COUNT) forKey:@"fbs_frame"];
+    [UD setInteger:1 forKey:@"fbs_ring"];
+    [self refresh];
+}
+- (void)reset {
+    if ([UD boolForKey:@"fbs_setLang"]) [UD removeObjectForKey:@"AppleLanguages"];
+    for (NSString *k in [UD dictionaryRepresentation].allKeys)
+        if ([k hasPrefix:@"fbs_"]) [UD removeObjectForKey:k];
+    gTarget[0] = nil;
+    gTarget[1] = nil;
+    [self.panel endEditing:YES];
+    self.panel.hidden = YES;
+    [self tick];
 }
 - (void)startPick:(UIButton *)x {
     [self.panel endEditing:YES];
     self.panel.hidden = YES;
-    UILabel *cover = [[UILabel alloc] initWithFrame:self.button.superview.bounds];
-    cover.text = x.tag == 0 ? @"Chạm vào GIỮA avatar" : @"Chạm vào TÊN của bạn";
-    cover.textColor = UIColor.whiteColor;
-    cover.font = [UIFont boldSystemFontOfSize:20];
+    UILabel *cover = [self label:x.tag == 0 ? @"Chạm vào GIỮA avatar" : @"Chạm vào TÊN của bạn" frame:self.button.superview.bounds size:20];
     cover.textAlignment = NSTextAlignmentCenter;
-    cover.backgroundColor = [UIColor colorWithWhite:0 alpha:.25];
+    cover.backgroundColor = [UIColor colorWithWhite:0 alpha:.3];
     cover.userInteractionEnabled = YES;
     cover.tag = x.tag;
     [cover addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(picked:)]];
@@ -523,72 +879,27 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage) {
     if (kind == 0 && [UD integerForKey:@"fbs_ring"] == 0) [UD setInteger:2 forKey:@"fbs_ring"];
     [self tick];
 }
-
-- (UIButton *)btn:(NSString *)title tag:(NSInteger)tag {
-    UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
-    [x setTitle:title forState:UIControlStateNormal];
-    x.tag = tag;
-    [x addTarget:self action:@selector(step:) forControlEvents:UIControlEventTouchUpInside];
-    return x;
-}
-- (void)pick:(NSInteger)i {
-    i = (i + FBS_COUNT) % FBS_COUNT;
-    [UD setInteger:i forKey:@"fbs_frame"];
-    self.slider.value = i;
-    self.frameLabel.text = [NSString stringWithFormat:@"#%ld", (long)i + 1];
-}
-- (void)slid:(UISlider *)x { [self pick:(NSInteger)x.value]; }
-- (void)step:(UIButton *)x {
-    NSInteger i = x.tag ? [UD integerForKey:@"fbs_frame"] + x.tag : arc4random_uniform(FBS_COUNT);
-    [UD setInteger:1 forKey:@"fbs_ring"];
-    for (UIView *view in self.slider.superview.subviews)
-        if ([view.accessibilityIdentifier isEqualToString:@"fbs_ring"]) ((UISegmentedControl *)view).selectedSegmentIndex = 1;
-    [self pick:i];
-    [self tick];
-}
-
-- (UISegmentedControl *)seg:(NSArray *)items key:(NSString *)key {
-    UISegmentedControl *s = [[UISegmentedControl alloc] initWithItems:items];
-    s.selectedSegmentIndex = [UD integerForKey:key];
-    s.accessibilityIdentifier = key;
-    [s addTarget:self action:@selector(changed:) forControlEvents:UIControlEventValueChanged];
-    return s;
-}
-- (UITextField *)field:(NSString *)hint key:(NSString *)key {
-    UITextField *t = [UITextField new];
-    t.placeholder = hint;
-    t.text = [UD stringForKey:key];
-    t.borderStyle = UITextBorderStyleRoundedRect;
-    t.accessibilityIdentifier = key;
-    t.delegate = self;
-    [t addTarget:self action:@selector(typed:) forControlEvents:UIControlEventEditingChanged];
-    return t;
-}
-- (void)changed:(UISegmentedControl *)s { [UD setInteger:s.selectedSegmentIndex forKey:s.accessibilityIdentifier]; [self tick]; }
-- (void)typed:(UITextField *)t { [UD setObject:t.text forKey:t.accessibilityIdentifier]; }
-- (void)textFieldDidBeginEditing:(UITextField *)t { [self.window makeKeyWindow]; }
-- (BOOL)textFieldShouldReturn:(UITextField *)t { [t resignFirstResponder]; [self tick]; return YES; }
 - (void)toggle {
     self.panel.hidden = !self.panel.hidden;
-    if (self.panel.hidden) { [self.panel endEditing:YES]; [self tick]; }
+    if (self.panel.hidden) [self.panel endEditing:YES];
+    [self refresh];
 }
-- (void)drag:(UIPanGestureRecognizer *)g {
-    g.view.center = [g locationInView:g.view.superview];
-}
+- (void)drag:(UIPanGestureRecognizer *)g { g.view.center = [g locationInView:g.view.superview]; }
 
+- (void)timer {
+    if ([UD boolForKey:@"fbs_auto"] && ++self.ticks % 7 == 0)
+        [UD setInteger:arc4random_uniform(FBS_COUNT) forKey:@"fbs_frame"];
+    [self tick];
+}
 - (void)tick {
     NSInteger theme = [UD integerForKey:@"fbs_theme"];
-    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
-        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
-        for (UIWindow *w in ((UIWindowScene *)sc).windows) {
-            if (w == self.window || [NSStringFromClass(w.class) containsString:@"Keyboard"]) continue;
-            // Den = ep app ve sang roi dao mau
-            w.overrideUserInterfaceStyle = theme == 0 ? UIUserInterfaceStyleUnspecified : UIUserInterfaceStyleLight;
-            w.layer.filters = theme == 2 ? FBSDarkFilters() : nil;
-            FBSScan(w, theme == 2, NO);
-        }
+    for (UIWindow *w in FBSAppWindows(self.window)) {
+        w.overrideUserInterfaceStyle = theme == 0 ? UIUserInterfaceStyleUnspecified : UIUserInterfaceStyleLight;
+        w.layer.filters = theme == 2 ? FBSDarkFilters() : nil;
+        FBSScan(w, theme == 2, NO);
     }
     FBSOverlay(self.window);
+    FBSParticles(self.window);
 }
 @end
 
@@ -603,7 +914,7 @@ __attribute__((constructor)) static void FBSInit(void) {
             FBSMenu *m = [FBSMenu new];
             if (![m setup]) return;
             gMenu = m;
-            [NSTimer scheduledTimerWithTimeInterval:.7 repeats:YES block:^(NSTimer *t) { [gMenu tick]; }];
+            [NSTimer scheduledTimerWithTimeInterval:.7 repeats:YES block:^(NSTimer *t) { [gMenu timer]; }];
         });
     }];
 }
