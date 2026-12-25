@@ -1,0 +1,19 @@
+name: Build FBStyle dylib
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
+        run: |
+          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=14.0 \
+            -dynamiclib -fobjc-arc -O2 \
+            -framework Foundation -framework UIKit -framework QuartzCore \
+            -install_name @rpath/FBStyle.dylib \
+            Tweak.m -o FBStyle.dylib
+          codesign -f -s - FBStyle.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FBStyle
+          path: FBStyle.dylib
