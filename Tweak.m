@@ -209,47 +209,143 @@ static CALayer *FBSMakeFrame(NSInteger idx, CGFloat side) {
 #pragma mark - Khung rong
 
 @interface FBSDragon : UIImageView
-@property (nonatomic, weak) UIView *owner;
 @end
 @implementation FBSDragon
 @end
-static char kDragon;
 
-static char kStyle;
+static UIColor *FBSBackground(UIView *v);
+// Muc tieu do nguoi dung cham chon: 0 = avatar, 1 = ten
+static __weak CALayer *gTarget[2];
+static FBSDragon *gFrame;
+static FBSBadge *gBadge;
 
-static void FBSDragonFrame(UIView *v, BOOL want, BOOL counterInvert) {
-    FBSDragon *d = objc_getAssociatedObject(v, &kDragon);
+static NSString *FBSKey(CALayer *l) {
+    id owner = [l.delegate isKindOfClass:[UIView class]] ? l.delegate : l;
+    return [NSString stringWithFormat:@"%@|%.0f|%.0f", NSStringFromClass([owner class]), l.bounds.size.width, l.bounds.size.height];
+}
+static BOOL FBSIsOurs(CALayer *l) {
+    return [l.delegate isKindOfClass:[FBSDragon class]] || [l.delegate isKindOfClass:[FBSBadge class]];
+}
+static BOOL FBSAlive(CALayer *l) {
+    for (CALayer *p = l; p; p = p.superlayer) {
+        if (p.hidden || p.opacity < .01) return NO;
+        if ([p.delegate isKindOfClass:[UIWindow class]]) return YES;
+    }
+    return NO;
+}
+static NSArray<UIWindow *> *FBSAppWindows(UIWindow *mine) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows)
+            if (w != mine && !w.hidden && ![NSStringFromClass(w.class) containsString:@"Keyboard"]) [out addObject:w];
+    }
+    return out;
+}
+static void FBSWalk(CALayer *l, void (^block)(CALayer *)) {
+    if (l.hidden || l.opacity < .01 || FBSIsOurs(l)) return;
+    block(l);
+    for (CALayer *sub in [l.sublayers copy]) FBSWalk(sub, block);
+}
+// Tim lop duoi ngon tay: avatar = o vuong lon nhat, ten = o nho nhat
+static CALayer *FBSPick(NSInteger kind, CGPoint p, UIWindow *mine) {
+    __block CALayer *best = nil;
+    __block CGFloat bestArea = 0;
+    for (UIWindow *w in FBSAppWindows(mine)) {
+        CALayer *root = w.layer;
+        FBSWalk(root, ^(CALayer *l) {
+            CGSize z = l.bounds.size;
+            BOOL ok = kind == 0 ? (fabs(z.width - z.height) < 4 && z.width >= 40 && z.width <= 260)
+                                : (z.height >= 12 && z.height <= 80 && z.width >= 40);
+            if (!ok || !CGRectContainsPoint(l.bounds, [l convertPoint:p fromLayer:root])) return;
+            CGFloat area = z.width * z.height;
+            if (!best || (kind == 0 ? area > bestArea : area <= bestArea)) { best = l; bestArea = area; }
+        });
+    }
+    return best;
+}
+static CALayer *FBSFind(NSInteger kind, UIWindow *mine) {
+    NSString *key = [UD stringForKey:kind == 0 ? @"fbs_avKey" : @"fbs_nameKey"];
+    NSString *real = [UD stringForKey:@"fbs_real"] ?: @"";
+    if (!key.length) return nil;
+    __block CALayer *found = nil;
+    for (UIWindow *w in FBSAppWindows(mine))
+        FBSWalk(w.layer, ^(CALayer *l) {
+            if (found) return;
+            if (kind == 0) { if ([FBSKey(l) isEqualToString:key]) found = l; return; }
+            if (![l.delegate isKindOfClass:[UIView class]] || !real.length) return;
+            UIView *v = (UIView *)l.delegate;
+            NSString *t = [v isKindOfClass:[UILabel class]] ? ((UILabel *)v).text : v.accessibilityLabel;
+            if ([t isEqualToString:real] && l.bounds.size.height <= 80) found = l;
+        });
+    return found;
+}
+// View cha dau tien du rong de lop phu khong bi cat
+static UIView *FBSHost(CALayer *target, CGFloat scale, CGRect *out) {
+    UIView *last = nil;
+    for (CALayer *p = target.superlayer; p; p = p.superlayer) {
+        if (![p.delegate isKindOfClass:[UIView class]]) continue;
+        UIView *host = (UIView *)p.delegate;
+        CGRect r = [p convertRect:target.bounds fromLayer:target];
+        r = CGRectInset(r, -r.size.width * (scale - 1) / 2, -r.size.height * (scale - 1) / 2);
+        last = host;
+        *out = r;
+        if (CGRectContainsRect(host.bounds, r)) break;
+    }
+    return last;
+}
+static BOOL FBSNeedsInvert(UIView *host) {
+    if ([UD integerForKey:@"fbs_theme"] != 2) return NO;
+    for (CALayer *p = host.layer; p && ![p.delegate isKindOfClass:[UIWindow class]]; p = p.superlayer)
+        if (p.filters.count) return NO;
+    return YES;
+}
+
+static void FBSOverlay(UIWindow *mine) {
+    for (int i = 0; i < 2; i++)
+        if (!gTarget[i] || !FBSAlive(gTarget[i])) gTarget[i] = FBSFind(i, mine);
+
     NSInteger mode = [UD integerForKey:@"fbs_ring"]; // 0 tat, 1 kho khung, 2 rong
-    if (!want || mode == 0 || !v.superview) {
-        [d removeFromSuperview];
-        objc_setAssociatedObject(v, &kDragon, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return;
+    CGRect r = CGRectZero;
+    UIView *host = gTarget[0] && mode ? FBSHost(gTarget[0], mode == 2 ? 1.5 : 1.4, &r) : nil;
+    if (!host) {
+        [gFrame removeFromSuperview];
+    } else {
+        static UIImage *img;
+        if (!img) img = [UIImage imageWithData:[NSData dataWithBytes:kDragonPNG length:sizeof(kDragonPNG)]];
+        if (!gFrame) {
+            gFrame = [[FBSDragon alloc] initWithFrame:CGRectZero];
+            gFrame.userInteractionEnabled = NO;
+        }
+        if (gFrame.superview != host) [host addSubview:gFrame];
+        [host bringSubviewToFront:gFrame];
+        gFrame.bounds = CGRectMake(0, 0, r.size.width, r.size.width);
+        gFrame.center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
+        gFrame.layer.filters = FBSNeedsInvert(host) ? FBSDarkFilters() : nil;
+        NSInteger idx = MAX(0, MIN(FBS_COUNT - 1, [UD integerForKey:@"fbs_frame"]));
+        NSString *style = [NSString stringWithFormat:@"%ld|%ld|%.0f", (long)mode, (long)idx, r.size.width];
+        if (![style isEqualToString:gFrame.accessibilityIdentifier]) {
+            gFrame.accessibilityIdentifier = style;
+            for (CALayer *l in [gFrame.layer.sublayers copy]) [l removeFromSuperlayer];
+            [gFrame.layer removeAllAnimations];
+            gFrame.image = mode == 2 ? img : nil;
+            if (mode == 1) [gFrame.layer addSublayer:FBSMakeFrame(idx, r.size.width)];
+            else FBSLoop(gFrame.layer, @"transform.scale", @1, @1.05, 1.4, YES);
+        }
     }
-    static UIImage *img;
-    if (!img) img = [UIImage imageWithData:[NSData dataWithBytes:kDragonPNG length:sizeof(kDragonPNG)]];
-    if (!d) {
-        d = [[FBSDragon alloc] initWithFrame:CGRectZero];
-        d.owner = v;
-        d.userInteractionEnabled = NO;
-        d.isAccessibilityElement = NO;
-        objc_setAssociatedObject(v, &kDragon, d, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    CGRect n = CGRectZero;
+    UIView *nameHost = gTarget[1] && [[UD stringForKey:@"fbs_nick"] length] ? FBSHost(gTarget[1], 1.0, &n) : nil;
+    if (!nameHost) {
+        [gBadge removeFromSuperview];
+    } else {
+        if (!gBadge) gBadge = [[FBSBadge alloc] initWithFrame:n];
+        if (gBadge.superview != nameHost) [nameHost addSubview:gBadge];
+        [nameHost bringSubviewToFront:gBadge];
+        gBadge.frame = n;
+        gBadge.backgroundColor = FBSBackground(nameHost);
+        [gBadge apply];
     }
-    if (d.superview != v.superview) [v.superview addSubview:d];
-    [v.superview bringSubviewToFront:d];
-    NSInteger idx = MAX(0, MIN(FBS_COUNT - 1, [UD integerForKey:@"fbs_frame"]));
-    CGFloat side = v.bounds.size.width * (mode == 2 ? 1.5 : 1.4);
-    d.bounds = CGRectMake(0, 0, side, side);
-    d.center = v.center;
-    d.hidden = v.hidden;
-    d.layer.filters = counterInvert ? FBSDarkFilters() : nil;
-    NSString *style = [NSString stringWithFormat:@"%ld|%ld|%.0f", (long)mode, (long)idx, side];
-    if ([style isEqualToString:objc_getAssociatedObject(d, &kStyle)]) return;
-    objc_setAssociatedObject(d, &kStyle, style, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    for (CALayer *l in [d.layer.sublayers copy]) [l removeFromSuperlayer];
-    [d.layer removeAllAnimations];
-    d.image = mode == 2 ? img : nil;
-    if (mode == 1) [d.layer addSublayer:FBSMakeFrame(idx, side)];
-    else FBSLoop(d.layer, @"transform.scale", @1, @1.05, 1.4, YES);
 }
 
 #pragma mark - Quet giao dien
@@ -263,13 +359,8 @@ static UIColor *FBSBackground(UIView *v) {
     return night ? [UIColor colorWithRed:.145 green:.145 blue:.153 alpha:1] : UIColor.whiteColor;
 }
 
-static void FBSScan(UIView *v, BOOL dark, BOOL insideImage, BOOL insideAvatar) {
-    if ([v isKindOfClass:[FBSBadge class]]) return;
-    if ([v isKindOfClass:[FBSDragon class]]) {
-        UIView *o = ((FBSDragon *)v).owner;
-        if (!o || o.superview != v.superview) [v removeFromSuperview];
-        return;
-    }
+static void FBSScan(UIView *v, BOOL dark, BOOL insideImage) {
+    if ([v isKindOfClass:[FBSBadge class]] || [v isKindOfClass:[FBSDragon class]]) return;
     CGSize s = v.bounds.size;
     NSString *cls = NSStringFromClass(v.class);
 
@@ -286,34 +377,7 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage, BOOL insideAvatar) {
         objc_setAssociatedObject(v, &kInverted, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 
-    NSString *real = [UD stringForKey:@"fbs_real"] ?: @"";
-    NSString *nick = [UD stringForKey:@"fbs_nick"] ?: @"";
-    NSString *text = [v isKindOfClass:[UILabel class]] ? ((UILabel *)v).text : v.accessibilityLabel;
-    BOOL isName = real.length && nick.length && [text isEqualToString:real] && s.height > 8 && s.height < 70;
-    FBSBadge *badge = objc_getAssociatedObject(v, &kBadge);
-    if (isName) {
-        if (!badge) {
-            badge = [[FBSBadge alloc] initWithFrame:v.bounds];
-            [v addSubview:badge];
-            objc_setAssociatedObject(v, &kBadge, badge, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        badge.frame = v.bounds;
-        [v bringSubviewToFront:badge];
-        badge.backgroundColor = FBSBackground(v);
-        [badge apply];
-    } else if (badge) {
-        [badge removeFromSuperview];
-        objc_setAssociatedObject(v, &kBadge, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-
-    NSString *ax = v.accessibilityLabel.lowercaseString ?: @"";
-    BOOL avatar = s.width >= 32 && s.width <= 220 && fabs(s.width - s.height) < 2 &&
-        ((real.length && [ax containsString:real.lowercaseString]) ||
-         [ax containsString:@"profile picture"] || [ax containsString:@"ảnh đại diện"]);
-    BOOL first = avatar && !insideAvatar; // tranh 2 khung long nhau
-    FBSDragonFrame(v, first, dark && !insideImage);
-
-    for (UIView *sub in [v.subviews copy]) FBSScan(sub, dark, insideImage || isMedia, insideAvatar || avatar);
+    for (UIView *sub in [v.subviews copy]) FBSScan(sub, dark, insideImage || isMedia);
 }
 
 #pragma mark - Menu an khi chup/ghi man hinh
@@ -379,7 +443,7 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage, BOOL insideAvatar) {
     [canvas addSubview:self.button];
 
     CGFloat w = MIN(320, b.size.width - 32);
-    self.panel = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - w) / 2, 90, w, 440)];
+    self.panel = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - w) / 2, 70, w, 500)];
     self.panel.backgroundColor = [UIColor colorWithRed:.17 green:.18 blue:.2 alpha:.98];
     self.panel.layer.cornerRadius = 18;
     self.panel.hidden = YES;
@@ -419,8 +483,45 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage, BOOL insideAvatar) {
     [st addArrangedSubview:row];
     [self pick:(NSInteger)self.slider.value];
 
+    UIStackView *pickRow = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self pickButton:@"📌 Chọn avatar" kind:0], [self pickButton:@"📌 Chọn tên" kind:1]]];
+    pickRow.distribution = UIStackViewDistributionFillEqually;
+    [st addArrangedSubview:pickRow];
+
     self.window.hidden = NO;
     return YES;
+}
+
+- (UIButton *)pickButton:(NSString *)title kind:(NSInteger)kind {
+    UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
+    [x setTitle:title forState:UIControlStateNormal];
+    x.tag = kind;
+    [x addTarget:self action:@selector(startPick:) forControlEvents:UIControlEventTouchUpInside];
+    return x;
+}
+- (void)startPick:(UIButton *)x {
+    [self.panel endEditing:YES];
+    self.panel.hidden = YES;
+    UILabel *cover = [[UILabel alloc] initWithFrame:self.button.superview.bounds];
+    cover.text = x.tag == 0 ? @"Chạm vào GIỮA avatar" : @"Chạm vào TÊN của bạn";
+    cover.textColor = UIColor.whiteColor;
+    cover.font = [UIFont boldSystemFontOfSize:20];
+    cover.textAlignment = NSTextAlignmentCenter;
+    cover.backgroundColor = [UIColor colorWithWhite:0 alpha:.25];
+    cover.userInteractionEnabled = YES;
+    cover.tag = x.tag;
+    [cover addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(picked:)]];
+    [self.button.superview addSubview:cover];
+}
+- (void)picked:(UITapGestureRecognizer *)g {
+    NSInteger kind = g.view.tag;
+    CALayer *l = FBSPick(kind, [g locationInView:nil], self.window);
+    [g.view removeFromSuperview];
+    if (!l) { self.panel.hidden = NO; return; }
+    gTarget[kind] = l;
+    [UD setObject:FBSKey(l) forKey:kind == 0 ? @"fbs_avKey" : @"fbs_nameKey"];
+    if (kind == 0 && [UD integerForKey:@"fbs_ring"] == 0) [UD setInteger:2 forKey:@"fbs_ring"];
+    [self tick];
 }
 
 - (UIButton *)btn:(NSString *)title tag:(NSInteger)tag {
@@ -484,9 +585,10 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage, BOOL insideAvatar) {
             // Den = ep app ve sang roi dao mau
             w.overrideUserInterfaceStyle = theme == 0 ? UIUserInterfaceStyleUnspecified : UIUserInterfaceStyleLight;
             w.layer.filters = theme == 2 ? FBSDarkFilters() : nil;
-            FBSScan(w, theme == 2, NO, NO);
+            FBSScan(w, theme == 2, NO);
         }
     }
+    FBSOverlay(self.window);
 }
 @end
 
