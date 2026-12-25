@@ -5,7 +5,7 @@
 #import "dragon.h"
 
 #define UD [NSUserDefaults standardUserDefaults]
-static char kBadge, kRing, kInverted;
+static char kBadge, kInverted;
 
 static id FBSFilter(NSString *type) {
     Class c = NSClassFromString(@"CAFilter");
@@ -79,6 +79,133 @@ static NSArray *FBSDarkFilters(void) {
 }
 @end
 
+#pragma mark - Kho 1600 khung: 20 mau x 10 dang x 8 hoa tiet
+
+#define FBS_COUNT 1600
+static const uint32_t kPal[20][3] = {
+    {0xFF0080,0x7928CA,0x00DFD8},
+    {0xF9D423,0xFF4E50,0xF9D423},
+    {0x00F260,0x0575E6,0x00F260},
+    {0xFFD700,0xFFF4B0,0xB8860B},
+    {0xFF9A9E,0xFAD0C4,0xFF6A88},
+    {0x00C6FF,0x0072FF,0xB3ECFF},
+    {0x8E2DE2,0x4A00E0,0xE0AAFF},
+    {0xF00000,0xFF8C00,0xFFE000},
+    {0x11998E,0x38EF7D,0xD4FFEA},
+    {0xFFFFFF,0xA8C0D0,0x5B6B7A},
+    {0xFF00CC,0x333399,0x00FFFF},
+    {0xFDC830,0xF37335,0x7A1F00},
+    {0x43CEA2,0x185A9D,0xA8FFEB},
+    {0xEE0979,0xFF6A00,0xFFD194},
+    {0x12C2E9,0xC471ED,0xF64F59},
+    {0x39FF14,0xCCFF00,0x00FF99},
+    {0x1A1A2E,0xE94560,0xFFFFFF},
+    {0x2193B0,0x6DD5ED,0xFFFFFF},
+    {0xC33764,0x1D2671,0xFF9DE2},
+    {0xB79891,0x94716B,0xFFE8D6}};
+
+static UIColor *FBSHex(uint32_t h) {
+    return [UIColor colorWithRed:((h >> 16) & 255) / 255.0 green:((h >> 8) & 255) / 255.0 blue:(h & 255) / 255.0 alpha:1];
+}
+
+static UIBezierPath *FBSShape(NSInteger shape, CGFloat side) {
+    CGPoint c = CGPointMake(side / 2, side / 2);
+    CGFloat r = side * .39;
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    if (shape == 9) { // 3 cung roi
+        for (int i = 0; i < 3; i++) {
+            CGFloat a = i * 2 * M_PI / 3;
+            [p moveToPoint:CGPointMake(c.x + r * cos(a), c.y + r * sin(a))];
+            [p addArcWithCenter:c radius:r startAngle:a endAngle:a + 1.6 clockwise:YES];
+        }
+        return p;
+    }
+    int n = shape == 8 ? 8 : 240;
+    for (int i = 0; i <= n; i++) {
+        CGFloat a = i * 2 * M_PI / n, q = r;
+        if (shape == 4) q = r + side * .018 * sin(a * 18);
+        if (shape == 5) q = r + side * .040 * sin(a * 8);
+        if (shape == 6) q = r + side * .050 * (fabs(fmod(a * 12 / M_PI, 2) - 1) - .4);
+        if (shape == 7) q = r + side * .045 * fabs(sin(a * 7));
+        if (shape == 8) q = r * 1.04;
+        CGPoint pt = CGPointMake(c.x + q * cos(a), c.y + q * sin(a));
+        if (i == 0) [p moveToPoint:pt]; else [p addLineToPoint:pt];
+    }
+    if (shape == 1) { // vien doi
+        [p moveToPoint:CGPointMake(c.x + side * .45, c.y)];
+        [p addArcWithCenter:c radius:side * .45 startAngle:0 endAngle:2 * M_PI clockwise:YES];
+    }
+    return p;
+}
+
+static void FBSLoop(CALayer *l, NSString *path, id from, id to, CGFloat dur, BOOL reverse) {
+    CABasicAnimation *an = [CABasicAnimation animationWithKeyPath:path];
+    an.fromValue = from;
+    an.toValue = to;
+    an.duration = dur;
+    an.autoreverses = reverse;
+    an.repeatCount = HUGE_VALF;
+    an.removedOnCompletion = NO;
+    [l addAnimation:an forKey:path];
+}
+
+static CALayer *FBSMakeFrame(NSInteger idx, CGFloat side) {
+    NSInteger pal = idx % 20, shape = (idx / 20) % 10, deco = (idx / 200) % 8;
+    CGRect box = CGRectMake(0, 0, side, side);
+    CALayer *root = [CALayer layer];
+    root.frame = box;
+
+    CALayer *holder = [CALayer layer];
+    holder.frame = box;
+    CAShapeLayer *mask = [CAShapeLayer layer];
+    mask.path = FBSShape(shape, side).CGPath;
+    mask.fillColor = UIColor.clearColor.CGColor;
+    mask.strokeColor = UIColor.blackColor.CGColor;
+    mask.lineWidth = side * (shape == 1 ? .025 : .045);
+    mask.lineJoin = kCALineJoinRound;
+    if (shape == 2) mask.lineDashPattern = @[@(side * .09), @(side * .035)];
+    if (shape == 3) { mask.lineCap = kCALineCapRound; mask.lineDashPattern = @[@0.1, @(side * .08)]; }
+    holder.mask = mask;
+
+    CAGradientLayer *g = [CAGradientLayer layer];
+    g.frame = box;
+    g.type = kCAGradientLayerConic;
+    g.startPoint = CGPointMake(.5, .5);
+    g.endPoint = CGPointMake(.5, 0);
+    id a = (id)FBSHex(kPal[pal][0]).CGColor, b = (id)FBSHex(kPal[pal][1]).CGColor, c = (id)FBSHex(kPal[pal][2]).CGColor;
+    g.colors = @[a, b, c, a, b, c, a];
+    FBSLoop(g, @"transform.rotation.z", @0, @(2 * M_PI), 2.5 + pal % 4, NO);
+    [holder addSublayer:g];
+    [root addSublayer:holder];
+
+    if (deco == 0) return root;
+    NSArray *glyphs = @[@"", @"✦", @"♥", @"✿", @"♛", @"❄", @"●", @"★"];
+    int count = deco == 4 ? 1 : deco == 6 ? 2 : deco == 7 ? 10 : 4;
+    CGFloat fs = side * (deco == 4 ? .2 : deco == 7 ? .07 : .12);
+    CALayer *orbit = [CALayer layer];
+    orbit.frame = box;
+    [root addSublayer:orbit];
+    for (int i = 0; i < count; i++) {
+        CGFloat ang = -M_PI_2 + i * 2 * M_PI / count;
+        CATextLayer *t = [CATextLayer layer];
+        t.string = [glyphs[deco] stringByAppendingString:@"\uFE0E"];
+        t.fontSize = fs;
+        t.alignmentMode = kCAAlignmentCenter;
+        t.contentsScale = UIScreen.mainScreen.scale;
+        t.foregroundColor = FBSHex(kPal[pal][i % 3]).CGColor;
+        t.shadowColor = t.foregroundColor;
+        t.shadowOpacity = 1;
+        t.shadowRadius = 4;
+        t.shadowOffset = CGSizeZero;
+        t.bounds = CGRectMake(0, 0, fs * 1.4, fs * 1.3);
+        t.position = CGPointMake(side / 2 + side * .41 * cos(ang), side / 2 + side * .41 * sin(ang));
+        FBSLoop(t, @"opacity", @1, @.35, .6 + .2 * (i % 3), YES);
+        [orbit addSublayer:t];
+    }
+    if (deco == 6 || deco == 7) FBSLoop(orbit, @"transform.rotation.z", @0, @(2 * M_PI), deco == 6 ? 3 : 12, NO);
+    return root;
+}
+
 #pragma mark - Khung rong
 
 @interface FBSDragon : UIImageView
@@ -88,9 +215,12 @@ static NSArray *FBSDarkFilters(void) {
 @end
 static char kDragon;
 
+static char kStyle;
+
 static void FBSDragonFrame(UIView *v, BOOL want, BOOL counterInvert) {
     FBSDragon *d = objc_getAssociatedObject(v, &kDragon);
-    if (!want || [UD integerForKey:@"fbs_ring"] != 3 || !v.superview) {
+    NSInteger mode = [UD integerForKey:@"fbs_ring"]; // 0 tat, 1 kho khung, 2 rong
+    if (!want || mode == 0 || !v.superview) {
         [d removeFromSuperview];
         objc_setAssociatedObject(v, &kDragon, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
@@ -98,7 +228,7 @@ static void FBSDragonFrame(UIView *v, BOOL want, BOOL counterInvert) {
     static UIImage *img;
     if (!img) img = [UIImage imageWithData:[NSData dataWithBytes:kDragonPNG length:sizeof(kDragonPNG)]];
     if (!d) {
-        d = [[FBSDragon alloc] initWithImage:img];
+        d = [[FBSDragon alloc] initWithFrame:CGRectZero];
         d.owner = v;
         d.userInteractionEnabled = NO;
         d.isAccessibilityElement = NO;
@@ -106,61 +236,31 @@ static void FBSDragonFrame(UIView *v, BOOL want, BOOL counterInvert) {
     }
     if (d.superview != v.superview) [v.superview addSubview:d];
     [v.superview bringSubviewToFront:d];
-    CGFloat side = v.bounds.size.width * 1.5; // long khung vua voi avatar
+    NSInteger idx = MAX(0, MIN(FBS_COUNT - 1, [UD integerForKey:@"fbs_frame"]));
+    CGFloat side = v.bounds.size.width * (mode == 2 ? 1.5 : 1.4);
     d.bounds = CGRectMake(0, 0, side, side);
     d.center = v.center;
     d.hidden = v.hidden;
     d.layer.filters = counterInvert ? FBSDarkFilters() : nil;
-    if (![d.layer animationForKey:@"breath"]) {
-        CABasicAnimation *an = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-        an.toValue = @1.05;
-        an.duration = 1.4;
-        an.autoreverses = YES;
-        an.repeatCount = HUGE_VALF;
-        [d.layer addAnimation:an forKey:@"breath"];
-    }
+    NSString *style = [NSString stringWithFormat:@"%ld|%ld|%.0f", (long)mode, (long)idx, side];
+    if ([style isEqualToString:objc_getAssociatedObject(d, &kStyle)]) return;
+    objc_setAssociatedObject(d, &kStyle, style, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    for (CALayer *l in [d.layer.sublayers copy]) [l removeFromSuperlayer];
+    [d.layer removeAllAnimations];
+    d.image = mode == 2 ? img : nil;
+    if (mode == 1) [d.layer addSublayer:FBSMakeFrame(idx, side)];
+    else FBSLoop(d.layer, @"transform.scale", @1, @1.05, 1.4, YES);
 }
 
 #pragma mark - Quet giao dien
 
-static void FBSRing(UIView *v, BOOL want) {
-    CAGradientLayer *ring = objc_getAssociatedObject(v, &kRing);
-    NSInteger style = [UD integerForKey:@"fbs_ring"]; // 0 = tat
-    if (!want || style == 0 || style == 3) {
-        [ring removeFromSuperlayer];
-        objc_setAssociatedObject(v, &kRing, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        return;
-    }
-    if (ring && ring.superlayer == v.layer && CGRectEqualToRect(ring.frame, v.bounds) && [[ring valueForKey:@"fbsStyle"] integerValue] == style) return;
-    [ring removeFromSuperlayer];
-    ring = [CAGradientLayer layer];
-    ring.frame = v.bounds;
-    ring.type = kCAGradientLayerConic;
-    ring.startPoint = CGPointMake(.5, .5);
-    ring.endPoint = CGPointMake(.5, 0);
-    UIColor *a = style == 1 ? UIColor.systemPurpleColor : UIColor.systemYellowColor;
-    UIColor *b = style == 1 ? UIColor.systemTealColor : UIColor.systemRedColor;
-    ring.colors = @[(id)a.CGColor, (id)b.CGColor, (id)a.CGColor, (id)b.CGColor, (id)a.CGColor];
-    [ring setValue:@(style) forKey:@"fbsStyle"];
-    CAShapeLayer *mask = [CAShapeLayer layer];
-    CGFloat w = MAX(3, v.bounds.size.width * .07);
-    mask.path = [UIBezierPath bezierPathWithOvalInRect:CGRectInset(v.bounds, w / 2, w / 2)].CGPath;
-    mask.lineWidth = w;
-    mask.fillColor = UIColor.clearColor.CGColor;
-    mask.strokeColor = UIColor.blackColor.CGColor;
-    // Xoay mau, giu nguyen vong mask
-    CAKeyframeAnimation *k = [CAKeyframeAnimation animationWithKeyPath:@"endPoint"];
-    k.values = @[[NSValue valueWithCGPoint:CGPointMake(.5, 0)], [NSValue valueWithCGPoint:CGPointMake(1, .5)],
-                 [NSValue valueWithCGPoint:CGPointMake(.5, 1)], [NSValue valueWithCGPoint:CGPointMake(0, .5)],
-                 [NSValue valueWithCGPoint:CGPointMake(.5, 0)]];
-    k.duration = 2;
-    k.repeatCount = HUGE_VALF;
-    k.removedOnCompletion = NO;
-    [ring addAnimation:k forKey:@"spin"];
-    ring.mask = mask;
-    ring.zPosition = 999;
-    [v.layer addSublayer:ring];
-    objc_setAssociatedObject(v, &kRing, ring, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+// Mau nen de che ten goc: lay nen dac gan nhat, khong co thi theo sang/toi
+static UIColor *FBSBackground(UIView *v) {
+    if ([UD integerForKey:@"fbs_theme"] == 2) return UIColor.whiteColor; // se bi dao thanh den
+    for (UIView *p = v; p; p = p.superview)
+        if (p.backgroundColor && CGColorGetAlpha(p.backgroundColor.CGColor) > .9) return p.backgroundColor;
+    BOOL night = [UD integerForKey:@"fbs_theme"] == 0 && UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    return night ? [UIColor colorWithRed:.145 green:.145 blue:.153 alpha:1] : UIColor.whiteColor;
 }
 
 static void FBSScan(UIView *v, BOOL dark, BOOL insideImage, BOOL insideAvatar) {
@@ -199,6 +299,7 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage, BOOL insideAvatar) {
         }
         badge.frame = v.bounds;
         [v bringSubviewToFront:badge];
+        badge.backgroundColor = FBSBackground(v);
         [badge apply];
     } else if (badge) {
         [badge removeFromSuperview];
@@ -210,7 +311,6 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage, BOOL insideAvatar) {
         ((real.length && [ax containsString:real.lowercaseString]) ||
          [ax containsString:@"profile picture"] || [ax containsString:@"ảnh đại diện"]);
     BOOL first = avatar && !insideAvatar; // tranh 2 khung long nhau
-    FBSRing(v, first);
     FBSDragonFrame(v, first, dark && !insideImage);
 
     for (UIView *sub in [v.subviews copy]) FBSScan(sub, dark, insideImage || isMedia, insideAvatar || avatar);
@@ -234,6 +334,8 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage, BOOL insideAvatar) {
 @property (nonatomic, strong) UITextField *secure, *real, *nick;
 @property (nonatomic, strong) UIView *panel;
 @property (nonatomic, strong) UIButton *button;
+@property (nonatomic, strong) UISlider *slider;
+@property (nonatomic, strong) UILabel *frameLabel;
 @end
 
 @implementation FBSMenu
@@ -277,7 +379,7 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage, BOOL insideAvatar) {
     [canvas addSubview:self.button];
 
     CGFloat w = MIN(320, b.size.width - 32);
-    self.panel = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - w) / 2, 90, w, 360)];
+    self.panel = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - w) / 2, 90, w, 440)];
     self.panel.backgroundColor = [UIColor colorWithRed:.17 green:.18 blue:.2 alpha:.98];
     self.panel.layer.cornerRadius = 18;
     self.panel.hidden = YES;
@@ -300,10 +402,48 @@ static void FBSScan(UIView *v, BOOL dark, BOOL insideImage, BOOL insideAvatar) {
     [st addArrangedSubview:self.nick];
     [st addArrangedSubview:[self seg:@[@"Đậm", @"Bay bướm", @"Máy chữ", @"Code"] key:@"fbs_font"]];
     [st addArrangedSubview:[self seg:@[@"Cầu vồng", @"Neon", @"Lửa"] key:@"fbs_fx"]];
-    [st addArrangedSubview:[self seg:@[@"Tắt", @"Galaxy", @"Lửa", @"Rồng vàng"] key:@"fbs_ring"]];
+    [st addArrangedSubview:[self seg:@[@"Tắt", @"Kho 1600", @"Rồng vàng"] key:@"fbs_ring"]];
+
+    self.slider = [UISlider new];
+    self.slider.maximumValue = FBS_COUNT - 1;
+    self.slider.value = [UD integerForKey:@"fbs_frame"];
+    [self.slider addTarget:self action:@selector(slid:) forControlEvents:UIControlEventValueChanged];
+    [st addArrangedSubview:self.slider];
+
+    self.frameLabel = [UILabel new];
+    self.frameLabel.textColor = UIColor.whiteColor;
+    self.frameLabel.textAlignment = NSTextAlignmentCenter;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self btn:@"◀" tag:-1], self.frameLabel, [self btn:@"🎲" tag:0], [self btn:@"▶" tag:1]]];
+    row.distribution = UIStackViewDistributionFillEqually;
+    [st addArrangedSubview:row];
+    [self pick:(NSInteger)self.slider.value];
 
     self.window.hidden = NO;
     return YES;
+}
+
+- (UIButton *)btn:(NSString *)title tag:(NSInteger)tag {
+    UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
+    [x setTitle:title forState:UIControlStateNormal];
+    x.tag = tag;
+    [x addTarget:self action:@selector(step:) forControlEvents:UIControlEventTouchUpInside];
+    return x;
+}
+- (void)pick:(NSInteger)i {
+    i = (i + FBS_COUNT) % FBS_COUNT;
+    [UD setInteger:i forKey:@"fbs_frame"];
+    self.slider.value = i;
+    self.frameLabel.text = [NSString stringWithFormat:@"#%ld", (long)i + 1];
+}
+- (void)slid:(UISlider *)x { [self pick:(NSInteger)x.value]; }
+- (void)step:(UIButton *)x {
+    NSInteger i = x.tag ? [UD integerForKey:@"fbs_frame"] + x.tag : arc4random_uniform(FBS_COUNT);
+    [UD setInteger:1 forKey:@"fbs_ring"];
+    for (UIView *view in self.slider.superview.subviews)
+        if ([view.accessibilityIdentifier isEqualToString:@"fbs_ring"]) ((UISegmentedControl *)view).selectedSegmentIndex = 1;
+    [self pick:i];
+    [self tick];
 }
 
 - (UISegmentedControl *)seg:(NSArray *)items key:(NSString *)key {
